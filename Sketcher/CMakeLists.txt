@@ -24,6 +24,7 @@ set(GUI_SRC
     SketcherGUI/src/main.cpp
     SketcherGUI/src/mainwindow.cpp
     SketcherGUI/src/SceneRenderer.cpp
+    SketcherGUI/src/LocalFileDialog.cpp
     SketcherGUI/src/GLWidget.cpp
     SketcherGUI/src/ShapeInputDialog.cpp
     SketcherGUI/src/TransformDialogue.cpp

@@ -43,6 +43,10 @@ void SketchGLWidget::paintGL() {
     QPainter painter(this);
      painter.setRenderHints(QPainter::Antialiasing | QPainter::TextAntialiasing);
 
+#ifdef Q_OS_WASM
+    if (robotGuide) drawRobotGuide(painter);
+#endif
+
     // Draw existing curves
     painter.setPen(QPen(Qt::black, 2));
     for (const auto& curveList : shapeCurves) {
@@ -162,6 +166,28 @@ void SketchGLWidget::paintGL() {
 namespace {
 SketchOutline toSketchOutline(const std::vector<QPointF>& points);
 }
+
+#ifdef Q_OS_WASM
+void SketchGLWidget::drawRobotGuide(QPainter& painter) const {
+    static const QPolygonF body{{4,4}, {10,4}, {12,5}, {13,8}, {11,8}, {10,7},
+        {10,12}, {8,12}, {8,9}, {6,9}, {6,12}, {4,12}, {4,7}, {3,8}, {1,8}, {2,5}};
+    static const QPolygonF head{{5.5,4.5}, {5.5,2}, {6,1.4}, {8,1.4}, {8.5,2}, {8.5,4.5}};
+    const float scale = std::min(width() / 16.f, height() / 14.f);
+    const auto origin = QPointF(width() / 2.f - 7 * scale, height() / 2.f - 7 * scale);
+    const auto& shape = shapes.empty() ? body : head;
+    if (shapes.size() >= 2) return;
+    QPolygonF guide;
+    for (auto point : shape) guide << origin + point * scale;
+    painter.setBrush(Qt::NoBrush);
+    painter.setPen(QPen(QColor(123, 126, 132), 1, Qt::DashLine));
+    painter.drawPolygon(guide);
+    painter.setPen(QPen(QColor(81, 86, 96), 1));
+    for (int i = 0; i < guide.size(); ++i) {
+        painter.drawEllipse(guide[i], 3, 3);
+        painter.drawText(guide[i] + QPointF(5, -4), QString::number(i + 1));
+    }
+}
+#endif
 
 bool pointFuzzyEqual(const QPointF& a, const QPointF& b, double eps) {
     return std::abs(a.x() - b.x()) < eps && std::abs(a.y() - b.y()) < eps;

@@ -3,6 +3,7 @@
 #include <QMainWindow>
 #include <vector>
 #include "SketchWindow.h"
+#include "LocalFileDialog.h"
 
 QT_BEGIN_NAMESPACE
 namespace Ui { class MainWindow; }
@@ -25,6 +26,7 @@ private slots:
     void on_saveFileButton_clicked();
     void on_openSketchWindowButton_clicked();
 private:
+    void showMesh(const LocalFileDialog::Mesh& mesh, const QString& name);
     Ui::MainWindow *ui;
     GLWidget *glWidget;
     SketchWindow* sketchWindow;

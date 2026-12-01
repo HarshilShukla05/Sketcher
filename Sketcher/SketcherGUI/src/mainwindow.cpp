@@ -16,9 +16,13 @@
 
 
 #include <QVBoxLayout>
+#include <QGridLayout>
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QMessageBox>
+#include <QInputDialog>
+#include <QCheckBox>
+#include "LocalFileDialog.h"
 
 
 MainWindow::MainWindow(QWidget *parent)
@@ -30,6 +34,20 @@ MainWindow::MainWindow(QWidget *parent)
     ui->openGLContainer->setLayout(new QVBoxLayout);
     ui->openGLContainer->layout()->addWidget(glWidget);
 
+    auto* edges = new QCheckBox(tr("Triangle edges"), this);
+    ui->bottomButtonLayout->addWidget(edges);
+    connect(edges, &QCheckBox::toggled, glWidget, &GLWidget::setMeshEdgesVisible);
+
+#ifdef Q_OS_WASM
+    auto* tools = new QGridLayout;
+    delete ui->bottomButtonLayout;
+    ui->verticalLayout->addLayout(tools);
+    tools->addWidget(ui->loadFileButton, 0, 0);
+    tools->addWidget(ui->saveFileButton, 0, 1);
+    tools->addWidget(ui->transformButton, 0, 2);
+    tools->addWidget(ui->openSketchWindowButton, 1, 0, 1, 2);
+    tools->addWidget(edges, 1, 2);
+#endif
     connect(ui->shapeComboBox, &QComboBox::textActivated,
         this, &MainWindow::onShapeSelected);
 
@@ -44,138 +62,82 @@ void MainWindow::onShapeSelected(const QString &shape) {
     ui->statusbar->clearMessage();
     qDebug() << "Selected shape:" << shape;
 
-    if (shape == "Cuboid") {
-        ShapeInputDialog dialog(shape, this);
-        if (dialog.exec() == QDialog::Accepted) {
-            QMap<QString, double> values = dialog.getInputs();
-            double length = values["Length"];
-            double width = values["Width"];
-            double height = values["Height"];
-
-            Cuboid cuboid(length, width, height);
+    if (ui->shapeComboBox->currentIndex() == 0) return;
+    auto* dialog = new ShapeInputDialog(shape, this);
+    dialog->setAttribute(Qt::WA_DeleteOnClose);
+    connect(dialog, &QDialog::accepted, this, [this, shape, dialog] {
+        const auto values = dialog->getInputs();
+        if (shape == "Cuboid") {
+            Cuboid cuboid(values["Length"], values["Width"], values["Height"]);
             glWidget->setShapeVertices(cuboid.getEdgeLines());
-        }
-    } else if (shape == "Cylinder") {
-        ShapeInputDialog dialog(shape, this);
-        if (dialog.exec() == QDialog::Accepted) {
-            QMap<QString, double> values = dialog.getInputs();
-            double radius = values["Radius"];
-            double height = values["Height"];
-            int resolution = static_cast<int>(values["Resolution"]);
-
-            Cylinder cylinder(radius, height, resolution);
+        } else if (shape == "Cylinder") {
+            Cylinder cylinder(values["Radius"], values["Height"], int(values["Resolution"]));
             glWidget->setShapeVertices(cylinder.getEdgeLines());
-        }
-    }
-    else if (shape == "Sphere") {
-        ShapeInputDialog dialog(shape, this);
-        if (dialog.exec() == QDialog::Accepted) {
-            QMap<QString, double> values = dialog.getInputs();
-            double radius = values["Radius"];
-            int segments = static_cast<int>(values["Segments"]);
-
-            Sphere sphere(radius, segments);
+        } else if (shape == "Sphere") {
+            Sphere sphere(values["Radius"], int(values["Segments"]));
             glWidget->setShapeVertices(sphere.getEdgeLines());
-        }
-    }
-    else if (shape == "Bezier") {
-        ShapeInputDialog dialog(shape, this);
-        if (dialog.exec() == QDialog::Accepted) {
+        } else if (shape == "Bezier") {
             auto bezier = std::make_unique<Bezier>();
-            for (const auto& p : dialog.getBezierControlPoints())
+            for (const auto& p : dialog->getBezierControlPoints())
                 bezier->addControlPoint(p[0], p[1], p[2]);
-            bezier->setInterpolationPoints(dialog.getInterpolationPoints());
+            bezier->setInterpolationPoints(dialog->getInterpolationPoints());
             glWidget->setBezierShape(std::move(bezier));
-        }
-    } 
-    else if (shape == "Polygon") {
-        ShapeInputDialog dialog(shape, this);
-        if (dialog.exec() == QDialog::Accepted) {
-            int numSides = dialog.getInputs()["Number of Sides"];  // Get number of sides
-            double radius = dialog.getInputs()["Radius"];  // Get radius for the polygon
-    
-            Polygon polygon(numSides, radius); 
-            glWidget->setShapeVertices(polygon.getEdgeLines());  
-        }
-    }
-    else if (shape == "3DLine") {
-        ShapeInputDialog dialog(shape, this);
-        if (dialog.exec() == QDialog::Accepted) {
-            QMap<QString, double> values = dialog.getInputs();
-            double x1 = values["X1"];
-            double y1 = values["Y1"];
-            double z1 = values["Z1"];
-            double x2 = values["X2"];
-            double y2 = values["Y2"];
-            double z2 = values["Z2"];
-
+        } else if (shape == "Polygon") {
+            Polygon polygon{int(values["Number of Sides"]), values["Radius"]};
+            glWidget->setShapeVertices(polygon.getEdgeLines());
+        } else if (shape == "3DLine") {
             Line3D line;
-            line.setPoints(x1, y1, z1, x2, y2, z2);
+            line.setPoints(values["X1"], values["Y1"], values["Z1"],
+                           values["X2"], values["Y2"], values["Z2"]);
             glWidget->setShapeVertices(line.getEdgeLines());
-        }
-    }
-    else if (shape == "Polyline") {
-        ShapeInputDialog dialog(shape, this);
-        if (dialog.exec() == QDialog::Accepted) {
-            QVector<QVector<double>> points = dialog.getPolylinePoints();
-
+        } else if (shape == "Polyline") {
             Polyline polyline;
-            for (const auto &point : points) {
+            for (const auto& point : dialog->getPolylinePoints())
                 polyline.addPoint(point[0], point[1], point[2]);
-            }
-
-            glWidget->setShapeVertices(polyline.getEdgeLines()); // Corrected type
+            glWidget->setShapeVertices(polyline.getEdgeLines());
         }
-    }
-    glWidget->update();
+    });
+    dialog->open();
 }
 
 void MainWindow::on_transformButton_clicked() {
-    TransformDialog dialog(this);
-    if (dialog.exec() == QDialog::Accepted) {
-        const bool move = dialog.isTranslateChecked();
-        const bool turn = dialog.isRotateChecked();
-        const bool scale = dialog.isScaleChecked();
-        glWidget->transform(move ? dialog.dx() : 0, move ? dialog.dy() : 0, move ? dialog.dz() : 0,
-                            turn ? dialog.angle() : 0, dialog.axis(),
-                            scale ? dialog.sx() : 1, scale ? dialog.sy() : 1, scale ? dialog.sz() : 1);
-    }
+    auto* dialog = new TransformDialog(this);
+    dialog->setAttribute(Qt::WA_DeleteOnClose);
+    connect(dialog, &QDialog::accepted, this, [this, dialog] {
+        const bool move = dialog->isTranslateChecked();
+        const bool turn = dialog->isRotateChecked();
+        const bool scale = dialog->isScaleChecked();
+        glWidget->transform(move ? dialog->dx() : 0, move ? dialog->dy() : 0, move ? dialog->dz() : 0,
+                            turn ? dialog->angle() : 0, dialog->axis(),
+                            scale ? dialog->sx() : 1, scale ? dialog->sy() : 1, scale ? dialog->sz() : 1);
+    });
+    dialog->open();
 }
 
 void MainWindow::on_loadFileButton_clicked() {
-    QString filePath = QFileDialog::getOpenFileName(this, "Open File", "", "3D Files (*.obj *.stl)");
-    if (!filePath.isEmpty()) {
-        FileConverter converter;
-        auto result = converter.load(filePath.toStdString());
-        const auto& vertices = result.first;
-        const auto& faces = result.second;
+    LocalFileDialog::openMesh(this, tr("Open File"), "3D Files (*.obj *.stl)",
+        [this](auto result, const QString& name) {
+            if (result.first.empty()) {
+                ui->statusbar->showMessage(tr("No readable geometry in this file."));
+                return;
+            }
+            showMesh(result, name);
+        });
+}
 
-        if (!vertices.empty()) {
-            glWidget->setShapeData(vertices, faces);
-            ui->shapeComboBox->setCurrentIndex(0);
-            ui->statusbar->showMessage(tr("%1   |   %2 vertices   ·   %3 triangles")
-                .arg(QFileInfo(filePath).fileName()).arg(vertices.size()).arg(faces.size()));
-        } else {
-            QMessageBox::warning(this, tr("Open File"), tr("No readable geometry in this file."));
-        }
-    }
+void MainWindow::showMesh(const LocalFileDialog::Mesh& mesh, const QString& name) {
+    glWidget->setShapeData(mesh.first, mesh.second);
+    ui->shapeComboBox->setCurrentIndex(0);
+    ui->statusbar->showMessage(tr("%1   |   %2 vertices   ·   %3 triangles")
+        .arg(name).arg(mesh.first.size()).arg(mesh.second.size()));
 }
 
 void MainWindow::on_saveFileButton_clicked() {
-    const QString filters = glWidget->faces().empty() ? "Wavefront OBJ (*.obj)"
-                                                      : "Wavefront OBJ (*.obj);;ASCII STL (*.stl)";
-    QString filter;
-    QString filePath = QFileDialog::getSaveFileName(this, "Save File", "", filters, &filter);
-    if (!filePath.isEmpty() && QFileInfo(filePath).suffix().isEmpty())
-        filePath += filter.contains("*.stl") ? ".stl" : ".obj";
-    if (!filePath.isEmpty()) {
-        FileConverter converter;
-        std::vector<std::vector<double>> vertices = glWidget->getShapeVertices();  // Get current shape
-        if (converter.save(vertices, filePath.toStdString(), glWidget->faces()))
-            ui->statusbar->showMessage(tr("Saved %1").arg(QFileInfo(filePath).fileName()));
-        else
-            QMessageBox::warning(this, tr("Save File"), tr("Could not save geometry in this format."));
-    }
+    LocalFileDialog::saveMesh(this, glWidget->getShapeVertices(), glWidget->faces(),
+        [this](const QString& name, bool success) {
+            ui->statusbar->showMessage(success ? tr("Saved %1").arg(name)
+                : tr("Could not save geometry in this format."));
+        });
 }
 
 
@@ -198,7 +160,11 @@ void MainWindow::on_openSketchWindowButton_clicked() {
             activateWindow();
         });
     }
+#ifdef Q_OS_WASM
+    sketchWindow->showMaximized();
+#else
     sketchWindow->show();
+#endif
     sketchWindow->raise();
     sketchWindow->activateWindow();
 }

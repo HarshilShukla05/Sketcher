@@ -73,8 +73,10 @@ void SceneRenderer::draw(GLenum mode, int first, int count, const QMatrix4x4& mv
     if (!count) return;
     auto* context = QOpenGLContext::currentContext();
     auto* gl = context->functions();
+#ifdef GL_PROGRAM_POINT_SIZE
     const bool desktopPoints = mode == GL_POINTS && !context->isOpenGLES();
     if (desktopPoints) gl->glEnable(GL_PROGRAM_POINT_SIZE);
+#endif
     QOpenGLVertexArrayObject::Binder binding(&attributes);
     program->bind();
     program->setUniformValue("mvp", mvp);
@@ -84,5 +86,7 @@ void SceneRenderer::draw(GLenum mode, int first, int count, const QMatrix4x4& mv
     program->setUniformValue("shaded", shaded);
     gl->glDrawArrays(mode, first, count);
     program->release();
+#ifdef GL_PROGRAM_POINT_SIZE
     if (desktopPoints) gl->glDisable(GL_PROGRAM_POINT_SIZE);
+#endif
 }

@@ -18,6 +18,10 @@ public:
 
     ~SketchGLWidget() override;
     void resetSketch();
+#ifdef Q_OS_WASM
+    void setRobotGuide(bool visible) { robotGuide = visible; update(); }
+    int finishedOutlines() const { return int(shapes.size()); }
+#endif
     int contourCount() const { return int(resultRegions.size()); }
     void finishCurrentShape();
     void applyUnion();
@@ -94,6 +98,10 @@ private:
     std::vector<QPointF> flattenBezier(const CurveSegment& bez, int segments);
     void intersectBezierRecursive(const CurveSegment& a, const CurveSegment& b, std::vector<QPointF>& intersections, int depth = 0);
 
+#ifdef Q_OS_WASM
+    bool robotGuide = false;
+    void drawRobotGuide(QPainter& painter) const;
+#endif
     void cleanupGL();
     void uploadStlGeometry();
     SceneRenderer renderer;

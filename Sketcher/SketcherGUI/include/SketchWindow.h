@@ -4,6 +4,8 @@
 #include <QMainWindow>
 #include <array>
 #include <vector>
+#include <optional>
+#include "LocalFileDialog.h"
 
 class SketchGLWidget;
 
@@ -27,8 +29,9 @@ private slots:
 
 private:
     SketchGLWidget* sketchGLWidget; // Corrected variable name
-    QString stlFileA, stlFileB; // Store STL file paths
-    void loadStlFilesAndIntersect(); // Helper
+    std::optional<LocalFileDialog::Mesh> firstStl;
+    void checkStlPair(LocalFileDialog::Mesh first, LocalFileDialog::Mesh second);
+    void intersectStlPair(const LocalFileDialog::Mesh& first, const LocalFileDialog::Mesh& second);
 };
 
 #endif // SKETCHWINDOW_H

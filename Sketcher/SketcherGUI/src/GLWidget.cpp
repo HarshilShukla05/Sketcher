@@ -228,13 +228,15 @@ void GLWidget::paintGL() {
     glEnable(GL_DEPTH_TEST);
     const auto modelView = view();
     const auto mvp = projection() * modelView;
-    const QColor foreground = clear.lightnessF() > 0.5 ? Qt::black : Qt::white;
+    const bool lightBackground = clear.lightnessF() > 0.5;
+    const QColor foreground = lightBackground ? Qt::black : Qt::white;
+    const QColor solid = lightBackground ? QColor(78, 89, 103) : QColor(214, 214, 214);
     if (!faceIndices.empty()) {
         if (edges) {
             glEnable(GL_POLYGON_OFFSET_FILL);
             glPolygonOffset(1, 1);
         }
-        renderer.draw(GL_TRIANGLES, 0, primary, mvp, modelView, QColor(214, 214, 214), true);
+        renderer.draw(GL_TRIANGLES, 0, primary, mvp, modelView, solid, true);
         if (edges) {
             glDisable(GL_POLYGON_OFFSET_FILL);
             renderer.draw(GL_LINES, primary, edges, mvp, modelView, QColor(23, 43, 54));
