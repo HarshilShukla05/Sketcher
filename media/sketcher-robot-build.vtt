@@ -1,0 +1,25 @@
+WEBVTT
+
+00:00:00.000 --> 00:00:03.500
+Open 2D Sketch Editor and turn on Robot guide.
+
+00:00:03.500 --> 00:00:16.660
+Click the 16 numbered body corners, then click Finish Shape.
+
+00:00:16.660 --> 00:00:22.300
+Click the six head corners and finish the second shape.
+
+00:00:22.300 --> 00:00:24.100
+Union joins the head and body into one profile.
+
+00:00:24.100 --> 00:00:27.780
+Extrude the outline by 50 model units.
+
+00:00:27.780 --> 00:00:30.450
+Orbit and turn on Triangle edges to see the 84 triangles.
+
+00:00:30.450 --> 00:00:34.410
+Save the solid as Robot.obj.
+
+00:00:34.410 --> 00:00:40.540
+Reload the OBJ and inspect the finished robot.

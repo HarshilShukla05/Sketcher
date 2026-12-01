@@ -1,0 +1,31 @@
+WEBVTT
+
+00:00:00.000 --> 00:00:04.200
+Launch Sketcher and open the 2D Sketch Editor.
+
+00:00:04.200 --> 00:00:15.180
+Place twelve corners for the spanner blank. Finish the first shape.
+
+00:00:15.180 --> 00:00:21.600
+Draw a six-corner cutter across the right edge. Finish the second shape.
+
+00:00:21.600 --> 00:00:25.600
+Subtract B from A. The yellow region is the spanner profile.
+
+00:00:25.600 --> 00:00:28.400
+Extrude the profile by 90 units.
+
+00:00:28.400 --> 00:00:32.300
+Orbit the solid to see its thickness.
+
+00:00:32.300 --> 00:00:35.800
+Triangle edges reveal the cap and sidewall mesh.
+
+00:00:35.800 --> 00:00:38.100
+Save the 32 vertices and 60 triangles as Spanner.obj.
+
+00:00:38.100 --> 00:00:41.500
+Load the same OBJ in the main viewer.
+
+00:00:41.500 --> 00:00:48.540
+Switch off triangle edges and inspect the reopened solid.
