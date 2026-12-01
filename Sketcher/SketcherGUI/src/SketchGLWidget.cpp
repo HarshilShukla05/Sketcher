@@ -10,12 +10,6 @@
 #include "polygon_boolean.h"
 #include "ExtrudeUtils.h" // Include extrusion utilities
 
-#ifdef _WIN32
-#include <windows.h>
-#endif
-#include <GL/gl.h>
-#include <GL/glu.h>
-
 SketchGLWidget::SketchGLWidget(QWidget* parent)
     : QOpenGLWidget(parent), selectedRegionIndex(-1), resultColor(Qt::transparent), bezierMode(false), hoveredIntersectionIndex(-1) 
     {
@@ -24,19 +18,27 @@ SketchGLWidget::SketchGLWidget(QWidget* parent)
         resultRegions.clear();
     }
 
+SketchGLWidget::~SketchGLWidget() { cleanupGL(); }
+
 void SketchGLWidget::initializeGL() {
-    QOpenGLContext::currentContext()->functions()->initializeOpenGLFunctions();
-    glEnable(GL_DEPTH_TEST);
-    glClearColor(1, 1, 1, 1);  // White background
+    connect(context(), &QOpenGLContext::aboutToBeDestroyed, this, &SketchGLWidget::cleanupGL,
+            Qt::DirectConnection);
+    renderer.initialize();
+    stlDirty = true;
 }
 
-void SketchGLWidget::resizeGL(int w, int h) {
-    glViewport(0, 0, w, h);
+void SketchGLWidget::cleanupGL() {
+    if (!context()) return;
+    disconnect(context(), &QOpenGLContext::aboutToBeDestroyed, this, &SketchGLWidget::cleanupGL);
+    makeCurrent();
+    renderer.clear();
+    doneCurrent();
 }
 
 void SketchGLWidget::paintGL() {
-    QOpenGLFunctions *f = QOpenGLContext::currentContext()->functions();
-    f->glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+    auto* gl = context()->functions();
+    gl->glClearColor(1, 1, 1, 1);
+    gl->glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
 
     QPainter painter(this);
      painter.setRenderHints(QPainter::Antialiasing | QPainter::TextAntialiasing);
@@ -137,26 +139,29 @@ void SketchGLWidget::paintGL() {
     painter.drawPath(fill);
     painter.end();
 
-    if (showStlIntersection && !stlVertsA.empty() && !stlVertsB.empty()) {
-        glMatrixMode(GL_PROJECTION);
-        glLoadIdentity();
-        double aspect = double(width()) / std::max(1, height());
-        double radius = stlRadius * 1.2;
-        glOrtho(-radius*std::max(1.0, aspect), radius*std::max(1.0, aspect),
-                -radius*std::max(1.0, 1/aspect), radius*std::max(1.0, 1/aspect), -2*radius, 2*radius);
-        glMatrixMode(GL_MODELVIEW);
-        glLoadIdentity();
-        glRotatef(20, 1, 0, 0);
-        glRotatef(-25, 0, 1, 0);
-        glTranslatef(-stlCenter.x(), -stlCenter.y(), -stlCenter.z());
-        glEnable(GL_DEPTH_TEST);
-        drawStlMeshes();
-        glDisable(GL_DEPTH_TEST);
-        drawIntersectionSegments();
-    }
+    if (!showStlIntersection || !renderer.ready()) return;
+    if (stlDirty) uploadStlGeometry();
+    const float aspect = float(width()) / std::max(1, height());
+    const float radius = stlRadius * 1.2f;
+    const float x = radius * std::max(1.f, aspect);
+    const float y = radius * std::max(1.f, 1.f / aspect);
+    QMatrix4x4 projection, view;
+    projection.ortho(-x, x, -y, y, -2 * radius, 2 * radius);
+    view.rotate(20, 1, 0, 0);
+    view.rotate(-25, 0, 1, 0);
+    view.translate(-stlCenter);
+    const auto mvp = projection * view;
+    gl->glEnable(GL_DEPTH_TEST);
+    renderer.draw(GL_TRIANGLES, 0, countA, mvp, view, QColor(51, 102, 255));
+    renderer.draw(GL_TRIANGLES, countA, countB, mvp, view, QColor(51, 255, 51));
+    gl->glDisable(GL_DEPTH_TEST);
+    renderer.draw(GL_LINES, countA + countB, segmentVertices, mvp, view, Qt::red);
 }
 
 
+namespace {
+SketchOutline toSketchOutline(const std::vector<QPointF>& points);
+}
 
 bool pointFuzzyEqual(const QPointF& a, const QPointF& b, double eps) {
     return std::abs(a.x() - b.x()) < eps && std::abs(a.y() - b.y()) < eps;
@@ -167,7 +172,7 @@ void SketchGLWidget::mousePressEvent(QMouseEvent* event) {
     QPointF clicked = event->pos();
     selectedRegionIndex = -1;
     for (int i = 0; i < resultRegions.size(); ++i) {
-        if (pointInPolygon(clicked, resultRegions[i])) {
+        if (pointInPolygon({clicked.x(), clicked.y()}, toSketchOutline(resultRegions[i]))) {
             selectedRegionIndex = i;
             update();
             return;
@@ -314,25 +319,44 @@ void SketchGLWidget::finishCurrentShape() {
     update();
 }
 
+namespace {
+SketchOutline toSketchOutline(const std::vector<QPointF>& points) {
+    SketchOutline outline;
+    outline.reserve(points.size());
+    for (const auto& point : points) outline.emplace_back(point.x(), point.y());
+    return outline;
+}
+
+std::vector<std::vector<QPointF>> toQtRegions(const PolygonBoolean::Regions& regions) {
+    std::vector<std::vector<QPointF>> result;
+    for (const auto& contour : regions) {
+        auto& points = result.emplace_back();
+        for (const auto& point : contour) points.emplace_back(point.x(), point.y());
+    }
+    return result;
+}
+}
+
 void SketchGLWidget::applyUnion() {
     if (shapes.size() < 2) return;
     const auto& poly1 = shapes[0];
     const auto& poly2 = shapes[1];
-    resultRegions = PolygonBoolean::unionPolygons(poly1, poly2);
+    resultRegions = toQtRegions(PolygonBoolean::unionPolygons(toSketchOutline(poly1), toSketchOutline(poly2)));
     selectedRegionIndex = resultRegions.empty() ? -1 : 0;
     update();
 }
 
 void SketchGLWidget::applyIntersection() {
     if (shapes.size() < 2) return;
-    resultRegions = PolygonBoolean::intersect(shapes[0], shapes[1]);
+    resultRegions = toQtRegions(PolygonBoolean::intersect(toSketchOutline(shapes[0]), toSketchOutline(shapes[1])));
     selectedRegionIndex = resultRegions.empty() ? -1 : 0;
     update();
 }
 
 void SketchGLWidget::applySubtraction(bool isAB) {
     if (shapes.size() < 2) return;
-    resultRegions = PolygonBoolean::subtractPolygons(shapes[isAB ? 0 : 1], shapes[isAB ? 1 : 0]);
+    resultRegions = toQtRegions(PolygonBoolean::subtractPolygons(
+        toSketchOutline(shapes[isAB ? 0 : 1]), toSketchOutline(shapes[isAB ? 1 : 0])));
     selectedRegionIndex = resultRegions.empty() ? -1 : 0;
     update();
 }
@@ -397,47 +421,35 @@ void SketchGLWidget::setStlMeshes(const std::vector<std::vector<double>>& vertsA
         stlRadius = std::max(0.001f, (high-low).length()*0.5f);
     }
     showStlIntersection = true;
+    stlDirty = true;
 }
 
 void SketchGLWidget::setIntersectionSegments(const std::vector<std::vector<double>>& segments) {
     this->intersectionSegments = segments;
     showStlIntersection = true;
+    stlDirty = true;
 }
 
-void SketchGLWidget::drawStlMeshes() {
-    // Draw mesh A in blue
-    glColor3f(0.2f, 0.4f, 1.0f);
-    glBegin(GL_TRIANGLES);
-    for (const auto& face : stlFacesA) {
-        for (int i = 0; i < 3; ++i) {
-            const auto& v = stlVertsA[face[i]];
-            glVertex3d(v[0], v[1], v[2]);
-        }
-    }
-    glEnd();
-    // Draw mesh B in green
-    glColor3f(0.2f, 1.0f, 0.2f);
-    glBegin(GL_TRIANGLES);
-    for (const auto& face : stlFacesB) {
-        for (int i = 0; i < 3; ++i) {
-            const auto& v = stlVertsB[face[i]];
-            glVertex3d(v[0], v[1], v[2]);
-        }
-    }
-    glEnd();
-}
-
-void SketchGLWidget::drawIntersectionSegments() {
-    glColor3f(1.0f, 0.0f, 0.0f); // Red for intersection
-    glLineWidth(3.0f);
-    for (const auto& tri : intersectionSegments) {
-        if (tri.size() == 6) {
-            glBegin(GL_LINES);
-            for (int i = 0; i < 2; ++i) {
-                glVertex3d(tri[i*3], tri[i*3+1], tri[i*3+2]);
+void SketchGLWidget::uploadStlGeometry() {
+    std::vector<SceneVertex> data;
+    const auto appendMesh = [&data](const auto& vertices, const auto& faces) {
+        for (const auto& face : faces) {
+            for (auto index : face) {
+                const auto& v = vertices[index];
+                data.emplace_back(QVector3D(v[0], v[1], v[2]));
             }
-            glEnd();
         }
+    };
+    appendMesh(stlVertsA, stlFacesA);
+    countA = int(data.size());
+    appendMesh(stlVertsB, stlFacesB);
+    countB = int(data.size()) - countA;
+    for (const auto& segment : intersectionSegments) {
+        if (segment.size() != 6) continue;
+        data.emplace_back(QVector3D(segment[0], segment[1], segment[2]));
+        data.emplace_back(QVector3D(segment[3], segment[4], segment[5]));
     }
-    glLineWidth(1.0f);
+    segmentVertices = int(data.size()) - countA - countB;
+    renderer.upload(data);
+    stlDirty = false;
 }

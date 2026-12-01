@@ -8,6 +8,7 @@
 #include <vector>
 #include <QPointF>
 #include <array>
+#include "SceneRenderer.h"
 
 class SketchGLWidget : public QOpenGLWidget {
     Q_OBJECT
@@ -15,6 +16,7 @@ class SketchGLWidget : public QOpenGLWidget {
 public:
     explicit SketchGLWidget(QWidget* parent = nullptr);
 
+    ~SketchGLWidget() override;
     void resetSketch();
     int contourCount() const { return int(resultRegions.size()); }
     void finishCurrentShape();
@@ -41,7 +43,6 @@ public:
 
 protected:
     void initializeGL() override;
-    void resizeGL(int w, int h) override;
     void paintGL() override;
     void mousePressEvent(QMouseEvent* event) override;
     void mouseMoveEvent(QMouseEvent* event) override;
@@ -93,8 +94,11 @@ private:
     std::vector<QPointF> flattenBezier(const CurveSegment& bez, int segments);
     void intersectBezierRecursive(const CurveSegment& a, const CurveSegment& b, std::vector<QPointF>& intersections, int depth = 0);
 
-    void drawStlMeshes();
-    void drawIntersectionSegments();
+    void cleanupGL();
+    void uploadStlGeometry();
+    SceneRenderer renderer;
+    bool stlDirty = true;
+    int countA = 0, countB = 0, segmentVertices = 0;
 
     int hoveredIntersectionIndex = -1;
 

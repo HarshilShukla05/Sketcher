@@ -44,7 +44,9 @@ SketchWindow::SketchWindow(QWidget* parent)
         bool ok;
         float depth = QInputDialog::getDouble(this, "Extrusion Depth", "Enter depth:", 10.0, 0.1, 1000.0, 1, &ok);
         if (ok) {
-            auto [vertices, faces] = ExtrudeUtils::extrudePolygon(outline, depth);
+            SketchOutline points;
+            for (const auto& p : outline) points.emplace_back(p.x(), p.y());
+            auto [vertices, faces] = ExtrudeUtils::extrudePolygon(points, depth);
             if (faces.empty()) {
                 statusBar()->showMessage(tr("The outline could not be triangulated."));
                 return;
