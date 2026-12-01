@@ -1,5 +1,6 @@
 #include "SketchGLWidget.h"
 #include <QPainter>
+#include <QPainterPath>
 #include <QMouseEvent>
 #include <QDebug>
 #include <QOpenGLFunctions> // <-- This is correct; do not use <OpenGLFunctions>
@@ -9,12 +10,6 @@
 #include "polygon_boolean.h"
 #include "ExtrudeUtils.h" // Include extrusion utilities
 
-#ifdef _WIN32
-#include <windows.h>
-#endif
-#include <GL/gl.h>
-#include <GL/glu.h>
-
 SketchGLWidget::SketchGLWidget(QWidget* parent)
     : QOpenGLWidget(parent), selectedRegionIndex(-1), resultColor(Qt::transparent), bezierMode(false), hoveredIntersectionIndex(-1) 
     {
@@ -23,22 +18,34 @@ SketchGLWidget::SketchGLWidget(QWidget* parent)
         resultRegions.clear();
     }
 
+SketchGLWidget::~SketchGLWidget() { cleanupGL(); }
+
 void SketchGLWidget::initializeGL() {
-    QOpenGLContext::currentContext()->functions()->initializeOpenGLFunctions();
-    glEnable(GL_DEPTH_TEST);
-    glClearColor(1, 1, 1, 1);  // White background
+    connect(context(), &QOpenGLContext::aboutToBeDestroyed, this, &SketchGLWidget::cleanupGL,
+            Qt::DirectConnection);
+    renderer.initialize();
+    stlDirty = true;
 }
 
-void SketchGLWidget::resizeGL(int w, int h) {
-    glViewport(0, 0, w, h);
+void SketchGLWidget::cleanupGL() {
+    if (!context()) return;
+    disconnect(context(), &QOpenGLContext::aboutToBeDestroyed, this, &SketchGLWidget::cleanupGL);
+    makeCurrent();
+    renderer.clear();
+    doneCurrent();
 }
 
 void SketchGLWidget::paintGL() {
-    QOpenGLFunctions *f = QOpenGLContext::currentContext()->functions();
-    f->glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+    auto* gl = context()->functions();
+    gl->glClearColor(1, 1, 1, 1);
+    gl->glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
 
     QPainter painter(this);
      painter.setRenderHints(QPainter::Antialiasing | QPainter::TextAntialiasing);
+
+#ifdef Q_OS_WASM
+    if (robotGuide) drawRobotGuide(painter);
+#endif
 
     // Draw existing curves
     painter.setPen(QPen(Qt::black, 2));
@@ -119,65 +126,68 @@ void SketchGLWidget::paintGL() {
         painter.drawLine(currentPoints[i], currentPoints[i + 1]);
     }
 
+    painter.setBrush(QColor(169, 51, 35));
+    for (auto pt : currentPoints) painter.drawEllipse(pt, 3, 3);
+
     // Draw result polygon regions
-    for (int i = 0; i < resultRegions.size(); ++i) {
-        QBrush brush(i == selectedRegionIndex ? QColor(255, 255, 0, 120) : QColor(100, 100, 255, 100));
-        painter.setBrush(brush);
+    QPainterPath fill;
+    fill.setFillRule(Qt::OddEvenFill);
+    for (const auto& region : resultRegions) {
         QPolygonF poly;
-        for (const auto& pt : resultRegions[i]) {
-            poly << pt;
-        }
-        painter.drawPolygon(poly);
+        for (auto p : region) poly << p;
+        fill.addPolygon(poly);
+        fill.closeSubpath();
     }
+    painter.setBrush(selectedRegionIndex >= 0 ? QColor(255, 208, 59, 150) : QColor(100, 100, 255, 100));
+    painter.setPen(QPen(QColor(153, 98, 17), 2));
+    painter.drawPath(fill);
     painter.end();
 
-    // Draw extruded geometry if available
-    if (!extrudedVertices.empty() && !extrudedIndices.empty()) {
-        glEnable(GL_DEPTH_TEST);
-        glMatrixMode(GL_PROJECTION);
-        glLoadIdentity();
-        gluPerspective(45.0, double(width()) / height(), 1.0, 1000.0);
-
-        glMatrixMode(GL_MODELVIEW);
-        glLoadIdentity();
-        glTranslatef(0, 0, -300.0f); // Camera distance
-        glRotatef(30, 1, 0, 0);      // Tilt
-        glRotatef(45, 0, 1, 0);      // Rotate
-
-        glColor3f(0.2f, 0.7f, 0.9f); // Cyan
-        glBegin(GL_TRIANGLES);
-        for (size_t i = 0; i < extrudedIndices.size(); i += 3) {
-            for (int j = 0; j < 3; ++j) {
-                const auto& v = extrudedVertices[extrudedIndices[i + j]];
-                glVertex3f(v.x(), v.y(), v.z());
-            }
-        }
-        glEnd();
-
-        glDisable(GL_DEPTH_TEST);
-    }
-
-    if (showStlIntersection) {
-        drawStlMeshes();
-        drawIntersectingTriangles();
-        return;
-    }
+    if (!showStlIntersection || !renderer.ready()) return;
+    if (stlDirty) uploadStlGeometry();
+    const float aspect = float(width()) / std::max(1, height());
+    const float radius = stlRadius * 1.2f;
+    const float x = radius * std::max(1.f, aspect);
+    const float y = radius * std::max(1.f, 1.f / aspect);
+    QMatrix4x4 projection, view;
+    projection.ortho(-x, x, -y, y, -2 * radius, 2 * radius);
+    view.rotate(20, 1, 0, 0);
+    view.rotate(-25, 0, 1, 0);
+    view.translate(-stlCenter);
+    const auto mvp = projection * view;
+    gl->glEnable(GL_DEPTH_TEST);
+    renderer.draw(GL_TRIANGLES, 0, countA, mvp, view, QColor(51, 102, 255));
+    renderer.draw(GL_TRIANGLES, countA, countB, mvp, view, QColor(51, 255, 51));
+    gl->glDisable(GL_DEPTH_TEST);
+    renderer.draw(GL_LINES, countA + countB, segmentVertices, mvp, view, Qt::red);
 }
 
 
-
-std::vector<QVector3D> extrudedVertices; // Declare extruded vertices
-std::vector<unsigned int> extrudedIndices; // Declare extruded indices
-
-void SketchGLWidget::drawExtrudedGeometry() {
-    if (extrudedVertices.empty() || extrudedIndices.empty()) return;
-
-    QOpenGLFunctions* f = QOpenGLContext::currentContext()->functions();
-    f->glEnableVertexAttribArray(0);
-    f->glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 0, extrudedVertices.data());
-    f->glDrawElements(GL_TRIANGLES, extrudedIndices.size(), GL_UNSIGNED_INT, extrudedIndices.data());
-    f->glDisableVertexAttribArray(0);
+namespace {
+SketchOutline toSketchOutline(const std::vector<QPointF>& points);
 }
+
+#ifdef Q_OS_WASM
+void SketchGLWidget::drawRobotGuide(QPainter& painter) const {
+    static const QPolygonF body{{4,4}, {10,4}, {12,5}, {13,8}, {11,8}, {10,7},
+        {10,12}, {8,12}, {8,9}, {6,9}, {6,12}, {4,12}, {4,7}, {3,8}, {1,8}, {2,5}};
+    static const QPolygonF head{{5.5,4.5}, {5.5,2}, {6,1.4}, {8,1.4}, {8.5,2}, {8.5,4.5}};
+    const float scale = std::min(width() / 16.f, height() / 14.f);
+    const auto origin = QPointF(width() / 2.f - 7 * scale, height() / 2.f - 7 * scale);
+    const auto& shape = shapes.empty() ? body : head;
+    if (shapes.size() >= 2) return;
+    QPolygonF guide;
+    for (auto point : shape) guide << origin + point * scale;
+    painter.setBrush(Qt::NoBrush);
+    painter.setPen(QPen(QColor(123, 126, 132), 1, Qt::DashLine));
+    painter.drawPolygon(guide);
+    painter.setPen(QPen(QColor(81, 86, 96), 1));
+    for (int i = 0; i < guide.size(); ++i) {
+        painter.drawEllipse(guide[i], 3, 3);
+        painter.drawText(guide[i] + QPointF(5, -4), QString::number(i + 1));
+    }
+}
+#endif
 
 bool pointFuzzyEqual(const QPointF& a, const QPointF& b, double eps) {
     return std::abs(a.x() - b.x()) < eps && std::abs(a.y() - b.y()) < eps;
@@ -188,7 +198,7 @@ void SketchGLWidget::mousePressEvent(QMouseEvent* event) {
     QPointF clicked = event->pos();
     selectedRegionIndex = -1;
     for (int i = 0; i < resultRegions.size(); ++i) {
-        if (pointInPolygon(clicked, resultRegions[i])) {
+        if (pointInPolygon({clicked.x(), clicked.y()}, toSketchOutline(resultRegions[i]))) {
             selectedRegionIndex = i;
             update();
             return;
@@ -264,13 +274,19 @@ std::vector<QPointF> SketchGLWidget::flattenBezier(const CurveSegment& bez, int 
 void SketchGLWidget::intersectBezierRecursive(const CurveSegment& a, const CurveSegment& b, std::vector<QPointF>& intersections, int depth) {
     if (depth > 10) return;
 
-    QRectF boxA = QRectF(a.p0, a.p3).normalized().adjusted(-1, -1, 1, 1).united(QRectF(a.p1, a.p2));
-    QRectF boxB = QRectF(b.p0, b.p3).normalized().adjusted(-1, -1, 1, 1).united(QRectF(b.p1, b.p2));
+    auto bounds = [](const CurveSegment& c) {
+        QPolygonF hull = {c.p0, c.p1, c.p2, c.p3};
+        return hull.boundingRect().adjusted(-0.001, -0.001, 0.001, 0.001);
+    };
+    auto boxA = bounds(a), boxB = bounds(b);
     if (!boxA.intersects(boxB)) return;
-
-    if (QLineF(a.p0, a.p3).length() < 2 && QLineF(b.p0, b.p3).length() < 2) {
-        QPointF mid = (a.p0 + b.p3) / 2.0;
-        intersections.push_back(mid);
+    if (depth == 10 || (std::max(boxA.width(), boxA.height()) < 2 &&
+                        std::max(boxB.width(), boxB.height()) < 2)) {
+        QPointF pt;
+        if (QLineF(a.p0, a.p3).intersects(QLineF(b.p0, b.p3), &pt) == QLineF::BoundedIntersection) {
+            for (auto hit : intersections) if (QLineF(hit, pt).length() < 1) return;
+            intersections.push_back(pt);
+        }
         return;
     }
 
@@ -324,51 +340,66 @@ void SketchGLWidget::finishCurrentShape() {
     if (currentPoints.size() < 3) return;
 
     shapes.push_back(currentPoints);
-    qDebug() << "Added shape with" << currentPoints.size()-1 << "points.";
+    qDebug() << "Added shape with" << currentPoints.size() << "points.";
     currentPoints.clear();
     update();
+}
+
+namespace {
+SketchOutline toSketchOutline(const std::vector<QPointF>& points) {
+    SketchOutline outline;
+    outline.reserve(points.size());
+    for (const auto& point : points) outline.emplace_back(point.x(), point.y());
+    return outline;
+}
+
+std::vector<std::vector<QPointF>> toQtRegions(const PolygonBoolean::Regions& regions) {
+    std::vector<std::vector<QPointF>> result;
+    for (const auto& contour : regions) {
+        auto& points = result.emplace_back();
+        for (const auto& point : contour) points.emplace_back(point.x(), point.y());
+    }
+    return result;
+}
 }
 
 void SketchGLWidget::applyUnion() {
     if (shapes.size() < 2) return;
     const auto& poly1 = shapes[0];
     const auto& poly2 = shapes[1];
-    auto result = PolygonBoolean::unionPolygons(poly1, poly2);
-    if (!result.empty()) {
-        resultRegions.clear();
-        resultRegions.push_back(result);
-        selectedRegionIndex = 0;
-        update();
-    }
+    resultRegions = toQtRegions(PolygonBoolean::unionPolygons(toSketchOutline(poly1), toSketchOutline(poly2)));
+    selectedRegionIndex = resultRegions.empty() ? -1 : 0;
+    update();
 }
 
 void SketchGLWidget::applyIntersection() {
     if (shapes.size() < 2) return;
-    const auto& poly1 = shapes[0];
-    const auto& poly2 = shapes[1];
-    auto result = PolygonBoolean::intersect(poly1, poly2);
-    if (!result.empty()) {
-        resultRegions.clear();
-        resultRegions.push_back(result);
-        selectedRegionIndex = 0;
-        update();
-    }
+    resultRegions = toQtRegions(PolygonBoolean::intersect(toSketchOutline(shapes[0]), toSketchOutline(shapes[1])));
+    selectedRegionIndex = resultRegions.empty() ? -1 : 0;
+    update();
 }
 
 void SketchGLWidget::applySubtraction(bool isAB) {
     if (shapes.size() < 2) return;
-    const auto& poly1 = isAB ? shapes[0] : shapes[1];
-    const auto& poly2 = isAB ? shapes[1] : shapes[0];
-    auto result = PolygonBoolean::subtractPolygons(poly1, poly2);
-    if (!result.empty()) {
-        shapes = { result };
-        resultRegions.clear();
-        selectedRegionIndex = -1;
-        update();
-    }
+    resultRegions = toQtRegions(PolygonBoolean::subtractPolygons(
+        toSketchOutline(shapes[isAB ? 0 : 1]), toSketchOutline(shapes[isAB ? 1 : 0])));
+    selectedRegionIndex = resultRegions.empty() ? -1 : 0;
+    update();
+}
+
+void SketchGLWidget::resetSketch() {
+    shapes.clear();
+    currentPoints.clear();
+    shapeCurves.clear();
+    bezierControlPoints.clear();
+    bezierMode = false;
+    drawMode = DrawMode::Line;
+    clearResult();
 }
 
 void SketchGLWidget::clearResult() {
+    showStlIntersection = false;
+    bezierIntersections.clear();
     resultRegions.clear();
     selectedRegionIndex = -1;
     resultColor = Qt::transparent;
@@ -380,55 +411,9 @@ std::vector<std::vector<QPointF>> SketchGLWidget::getPolygons() const {
 }
 
 std::vector<QPointF> SketchGLWidget::getSelectedPolygon() const {
-    if (selectedRegionIndex >= 0 && selectedRegionIndex < resultRegions.size())
+    if (resultRegions.size() == 1 && selectedRegionIndex >= 0 && selectedRegionIndex < resultRegions.size())
         return resultRegions[selectedRegionIndex];
     return {};
-}
-
-void SketchGLWidget::setExtrudedData(const std::vector<QVector3D>& verts, const std::vector<unsigned int>& indices) {
-    extrudedVertices = verts;
-    extrudedIndices = indices;
-}
-
-void SketchGLWidget::extrudeSelectedRegion(float depth) {
-    if (resultRegions.empty()) {
-        qDebug() << "No regions available for extrusion.";
-        return;
-    }
-
-    std::vector<QVector3D> allVertices;
-    std::vector<unsigned int> allIndices;
-    unsigned int vertexOffset = 0;
-
-    for (const auto& region : resultRegions) {
-        if (region.size() < 3) continue;
-
-        QPolygonF polygon;
-        for (const auto& pt : region)
-            polygon << pt;
-
-        std::vector<QVector3D> regionVerts;
-        std::vector<unsigned int> regionIndices;
-
-        ExtrudeUtils::generateExtrusion(polygon, depth, regionVerts, regionIndices);
-
-        // Offset indices to match global vertex list
-        for (auto& idx : regionIndices)
-            idx += vertexOffset;
-
-        allVertices.insert(allVertices.end(), regionVerts.begin(), regionVerts.end());
-        allIndices.insert(allIndices.end(), regionIndices.begin(), regionIndices.end());
-
-        vertexOffset += regionVerts.size();
-    }
-
-    setExtrudedData(allVertices, allIndices); 
-
-    qDebug() << "Extruded" << resultRegions.size() << "regions into"
-             << allVertices.size() << "vertices and"
-             << allIndices.size() << "indices.";
-
-    update(); // triggers paintGL()
 }
 
 bool SketchGLWidget::isBezierModeActive() const {
@@ -448,48 +433,49 @@ void SketchGLWidget::setStlMeshes(const std::vector<std::vector<double>>& vertsA
     stlFacesA = facesA;
     stlVertsB = vertsB;
     stlFacesB = facesB;
-    showStlIntersection = true;
-}
-
-void SketchGLWidget::setIntersectingTriangles(const std::vector<std::vector<double>>& intersectionTriangles) {
-    this->intersectingTriangles = intersectionTriangles;
-    showStlIntersection = true;
-}
-
-void SketchGLWidget::drawStlMeshes() {
-    // Draw mesh A in blue
-    glColor3f(0.2f, 0.4f, 1.0f);
-    glBegin(GL_TRIANGLES);
-    for (const auto& face : stlFacesA) {
-        for (int i = 0; i < 3; ++i) {
-            const auto& v = stlVertsA[face[i]];
-            glVertex3d(v[0], v[1], v[2]);
-        }
-    }
-    glEnd();
-    // Draw mesh B in green
-    glColor3f(0.2f, 1.0f, 0.2f);
-    glBegin(GL_TRIANGLES);
-    for (const auto& face : stlFacesB) {
-        for (int i = 0; i < 3; ++i) {
-            const auto& v = stlVertsB[face[i]];
-            glVertex3d(v[0], v[1], v[2]);
-        }
-    }
-    glEnd();
-}
-
-void SketchGLWidget::drawIntersectingTriangles() {
-    glColor3f(1.0f, 0.0f, 0.0f); // Red for intersection
-    glLineWidth(3.0f);
-    for (const auto& tri : intersectingTriangles) {
-        if (tri.size() == 9) {
-            glBegin(GL_LINE_LOOP);
-            for (int i = 0; i < 3; ++i) {
-                glVertex3d(tri[i*3], tri[i*3+1], tri[i*3+2]);
+    if (!vertsA.empty() && !vertsB.empty()) {
+        QVector3D low(vertsA[0][0], vertsA[0][1], vertsA[0][2]), high = low;
+        for (const auto* mesh : {&vertsA, &vertsB}) {
+            for (const auto& v : *mesh) {
+                for (int i = 0; i < 3; ++i) {
+                    low[i] = std::min(low[i], float(v[i]));
+                    high[i] = std::max(high[i], float(v[i]));
+                }
             }
-            glEnd();
         }
+        stlCenter = (low+high)*0.5f;
+        stlRadius = std::max(0.001f, (high-low).length()*0.5f);
     }
-    glLineWidth(1.0f);
+    showStlIntersection = true;
+    stlDirty = true;
+}
+
+void SketchGLWidget::setIntersectionSegments(const std::vector<std::vector<double>>& segments) {
+    this->intersectionSegments = segments;
+    showStlIntersection = true;
+    stlDirty = true;
+}
+
+void SketchGLWidget::uploadStlGeometry() {
+    std::vector<SceneVertex> data;
+    const auto appendMesh = [&data](const auto& vertices, const auto& faces) {
+        for (const auto& face : faces) {
+            for (auto index : face) {
+                const auto& v = vertices[index];
+                data.emplace_back(QVector3D(v[0], v[1], v[2]));
+            }
+        }
+    };
+    appendMesh(stlVertsA, stlFacesA);
+    countA = int(data.size());
+    appendMesh(stlVertsB, stlFacesB);
+    countB = int(data.size()) - countA;
+    for (const auto& segment : intersectionSegments) {
+        if (segment.size() != 6) continue;
+        data.emplace_back(QVector3D(segment[0], segment[1], segment[2]));
+        data.emplace_back(QVector3D(segment[3], segment[4], segment[5]));
+    }
+    segmentVertices = int(data.size()) - countA - countB;
+    renderer.upload(data);
+    stlDirty = false;
 }

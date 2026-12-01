@@ -6,9 +6,8 @@ set(CMAKE_AUTORCC ON)
 set(CMAKE_AUTOUIC ON)
 set(CMAKE_CXX_STANDARD 17)
 
-# Qt & OpenGL
+# Qt modules
 find_package(Qt6 REQUIRED COMPONENTS Widgets OpenGL OpenGLWidgets)
-find_package(OpenGL REQUIRED)
 
 # Includes
 include_directories(
@@ -24,6 +23,8 @@ file(GLOB_RECURSE GEOM_SRC geometry/src/*.cpp)
 set(GUI_SRC
     SketcherGUI/src/main.cpp
     SketcherGUI/src/mainwindow.cpp
+    SketcherGUI/src/SceneRenderer.cpp
+    SketcherGUI/src/LocalFileDialog.cpp
     SketcherGUI/src/GLWidget.cpp
     SketcherGUI/src/ShapeInputDialog.cpp
     SketcherGUI/src/TransformDialogue.cpp
@@ -52,17 +53,15 @@ set(GUI_UI
     SketcherGUI/src/mainwindow.ui
 )
 
-add_executable(${PROJECT_NAME}
+qt_add_executable(${PROJECT_NAME}
     ${GEOM_SRC}
     ${GUI_SRC}
     ${GUI_HEADERS}
     ${GUI_UI}
 )
 
-target_link_libraries(${PROJECT_NAME}
+target_link_libraries(${PROJECT_NAME} PRIVATE
     Qt6::Widgets
     Qt6::OpenGL
     Qt6::OpenGLWidgets
-    OpenGL::GL
-    glu32
 )

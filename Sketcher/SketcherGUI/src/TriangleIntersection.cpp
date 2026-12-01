@@ -26,7 +26,7 @@ bool rayIntersectsTriangle(const QVector3D& orig, const QVector3D& dir,
         return false;
 
     float t = f * QVector3D::dotProduct(edge2, q);
-    if (t > EPSILON) {
+    if (t >= -EPSILON && t <= 1.0f + EPSILON) {
         outIntersection = orig + dir * t;
         return true;
     }
@@ -41,7 +41,10 @@ bool triangleIntersectsTriangle(const Triangle& t1, const Triangle& t2,
 
     for (int i = 0; i < 3; ++i) {
         if (rayIntersectsTriangle(starts1[i], edges1[i], t2, temp)) {
-            intersections.push_back(temp);
+            bool duplicate = false;
+            for (const auto& p : intersections)
+                if ((p - temp).lengthSquared() < 1e-12f) duplicate = true;
+            if (!duplicate) intersections.push_back(temp);
         }
     }
 
@@ -50,7 +53,10 @@ bool triangleIntersectsTriangle(const Triangle& t1, const Triangle& t2,
 
     for (int i = 0; i < 3; ++i) {
         if (rayIntersectsTriangle(starts2[i], edges2[i], t1, temp)) {
-            intersections.push_back(temp);
+            bool duplicate = false;
+            for (const auto& p : intersections)
+                if ((p - temp).lengthSquared() < 1e-12f) duplicate = true;
+            if (!duplicate) intersections.push_back(temp);
         }
     }
 

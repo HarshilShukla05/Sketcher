@@ -7,7 +7,7 @@
 #include <QDialogButtonBox>
 #include <QGroupBox>
 #include <QVBoxLayout>
-#include <QCombobox>
+#include <QComboBox>
 #include <QWidget>
 #include <QMap>
 #include <QStringList>

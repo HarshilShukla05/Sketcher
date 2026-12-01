@@ -10,3 +10,15 @@
 ./Sketcher/.vscode
 ./Sketcher/.qt
 ./Sketcher/.vs
+# CMake build trees and IDE caches
+/build*/
+/wasm/dist/
+/wasm/node_modules/
+**/build/
+**/out/
+**/Debug/
+**/CMakeFiles/
+**/CMakeCache.txt
+**/cmake_install.cmake
+**/.qt/
+*.user

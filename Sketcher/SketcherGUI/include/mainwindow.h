@@ -1,8 +1,9 @@
 #pragma once
 
 #include <QMainWindow>
-#include <Bezier.h>
+#include <vector>
 #include "SketchWindow.h"
+#include "LocalFileDialog.h"
 
 QT_BEGIN_NAMESPACE
 namespace Ui { class MainWindow; }
@@ -24,15 +25,9 @@ private slots:
     void on_loadFileButton_clicked();
     void on_saveFileButton_clicked();
     void on_openSketchWindowButton_clicked();
-    void on_stlIntersection_triggered();
-
-    
-    void setBezierShape(Bezier* bezier) { bezierShape = bezier; update(); }
-
-    
 private:
+    void showMesh(const LocalFileDialog::Mesh& mesh, const QString& name);
     Ui::MainWindow *ui;
     GLWidget *glWidget;
-    Bezier* bezierShape = nullptr;
     SketchWindow* sketchWindow;
 };

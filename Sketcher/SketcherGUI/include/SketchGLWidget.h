@@ -8,6 +8,7 @@
 #include <vector>
 #include <QPointF>
 #include <array>
+#include "SceneRenderer.h"
 
 class SketchGLWidget : public QOpenGLWidget {
     Q_OBJECT
@@ -15,6 +16,13 @@ class SketchGLWidget : public QOpenGLWidget {
 public:
     explicit SketchGLWidget(QWidget* parent = nullptr);
 
+    ~SketchGLWidget() override;
+    void resetSketch();
+#ifdef Q_OS_WASM
+    void setRobotGuide(bool visible) { robotGuide = visible; update(); }
+    int finishedOutlines() const { return int(shapes.size()); }
+#endif
+    int contourCount() const { return int(resultRegions.size()); }
     void finishCurrentShape();
     void applyUnion();
     void applyIntersection();
@@ -25,9 +33,7 @@ public:
     int getSelectedRegionIndex() const { return selectedRegionIndex; }
     std::vector<QPointF> getSelectedPolygon() const;
 
-    void setExtrudedData(const std::vector<QVector3D>& verts, const std::vector<unsigned int>& indices); 
     void clearResult();
-    void extrudeSelectedRegion(float depth);
     
     void toggleBezierMode();
     void findBezierIntersections();
@@ -37,11 +43,10 @@ public:
     void setResultRegion(const std::vector<QPointF>& pts);
     void setStlMeshes(const std::vector<std::vector<double>>& vertsA, const std::vector<std::array<int,3>>& facesA,
                       const std::vector<std::vector<double>>& vertsB, const std::vector<std::array<int,3>>& facesB);
-    void setIntersectingTriangles(const std::vector<std::vector<double>>& intersectionTriangles);
+    void setIntersectionSegments(const std::vector<std::vector<double>>& segments);
 
 protected:
     void initializeGL() override;
-    void resizeGL(int w, int h) override;
     void paintGL() override;
     void mousePressEvent(QMouseEvent* event) override;
     void mouseMoveEvent(QMouseEvent* event) override;
@@ -56,7 +61,7 @@ private:
 
     Geometry extrudedGeometry; // Store extruded geometry
     
-    enum class DrawMode { Line, Bezier } drawMode;
+    enum class DrawMode { Line, Bezier } drawMode = DrawMode::Line;
 
     struct CurveSegment {
         enum Type { Line, CubicBezier } type;
@@ -68,7 +73,6 @@ private:
     std::vector<QPointF> bezierIntersections;
 
     void drawGeometry();
-    void drawExtrudedGeometry();
 
     int selectedRegionIndex = -1;
     std::vector<QPointF> currentPoints;
@@ -80,14 +84,13 @@ private:
     // Store the color of the result
     QColor resultColor;
 
-    std::vector<QVector3D> extrudedVertices; // Added member variable
-    std::vector<unsigned int> extrudedIndices; // Added member variable
-    std::vector<std::array<int, 3>> extrudedFaces; // Added member variable
 
     // STL mesh data for intersection visualization
     std::vector<std::vector<double>> stlVertsA, stlVertsB;
     std::vector<std::array<int,3>> stlFacesA, stlFacesB;
-    std::vector<std::vector<double>> intersectingTriangles; // Each is 3x3 double
+    std::vector<std::vector<double>> intersectionSegments; // Two XYZ endpoints per segment
+    QVector3D stlCenter;
+    float stlRadius = 1;
     bool showStlIntersection = false;
 
     bool bezierMode = false;
@@ -95,8 +98,15 @@ private:
     std::vector<QPointF> flattenBezier(const CurveSegment& bez, int segments);
     void intersectBezierRecursive(const CurveSegment& a, const CurveSegment& b, std::vector<QPointF>& intersections, int depth = 0);
 
-    void drawStlMeshes();
-    void drawIntersectingTriangles();
+#ifdef Q_OS_WASM
+    bool robotGuide = false;
+    void drawRobotGuide(QPainter& painter) const;
+#endif
+    void cleanupGL();
+    void uploadStlGeometry();
+    SceneRenderer renderer;
+    bool stlDirty = true;
+    int countA = 0, countB = 0, segmentVertices = 0;
 
     int hoveredIntersectionIndex = -1;
 
