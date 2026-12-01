@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sketcher integration smoke test</title>
+<link rel="icon" href="data:,">
+<style>
+  body { max-width: 95rem; margin: 1rem auto; padding: 0 .75rem; font: 1rem system-ui; }
+  body:has(#demo[data-theme="dark"]) { background: #101114; color: #eeeef4; }
+  #demo[data-theme="dark"] { --bg: #18191d; --fg: #eeeef4; --border: #77777e; }
+  #demo[data-theme="light"] { --bg: #e5e3dc; --fg: #17181a; --border: #727275; }
+</style>
+<main>
+  <p><button id="start">Start</button> <button id="stop">Stop</button></p>
+  <div id="demo"></div>
+</main>
+<script type="module">
+  const demo = document.querySelector('#demo');
+  demo.dataset.theme = new URLSearchParams(location.search).get('theme') || 'dark';
+  let mounted;
+  document.querySelector('#start').addEventListener('click', async () => {
+    const { mount } = await import(new URL('../../../demos/sketcher/demo.js', location.href));
+    mounted = await mount(demo, {
+      theme: demo.dataset.theme,
+      reducedMotion: true,
+      onStatus(message) { demo.dataset.status = message; }
+    });
+  });
+  document.querySelector('#stop').addEventListener('click', () => {
+    mounted?.unmount();
+    delete demo.dataset.status;
+  });
+</script>
+</html>

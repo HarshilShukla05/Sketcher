@@ -72,3 +72,9 @@ Contributions to the Sketcher project are welcome! If you'd like to contribute, 
 *   **Reporting Bugs:** If you find a bug, please create an issue in the project's issue tracker, providing detailed steps to reproduce the bug.
 *   **Suggesting Enhancements:** Feel free to suggest new features or improvements by creating an issue.
 *   **Pull Requests:** If you'd like to contribute code, please fork the repository and submit a pull request with your changes. Ensure your code follows the project's coding style and includes relevant tests if applicable.
+
+## Browser demo
+
+Build and test the Qt WebAssembly version with the instructions in [wasm/README.md](wasm/README.md).
+The original Sketcher source is provided under [GPLv3](LICENSE). Third-party source and existing
+model assets have their own terms. See [third-party notices](wasm/THIRD_PARTY.md).
