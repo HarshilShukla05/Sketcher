@@ -17,6 +17,8 @@
 
 #include <QVBoxLayout>
 #include <QFileDialog>
+#include <QFileInfo>
+#include <QMessageBox>
 
 
 MainWindow::MainWindow(QWidget *parent)
@@ -28,7 +30,7 @@ MainWindow::MainWindow(QWidget *parent)
     ui->openGLContainer->setLayout(new QVBoxLayout);
     ui->openGLContainer->layout()->addWidget(glWidget);
 
-    connect(ui->shapeComboBox, &QComboBox::currentTextChanged,
+    connect(ui->shapeComboBox, &QComboBox::textActivated,
         this, &MainWindow::onShapeSelected);
 
     sketchWindow = nullptr; // Initialize the pointer
@@ -39,6 +41,7 @@ MainWindow::~MainWindow() {
 }
 
 void MainWindow::onShapeSelected(const QString &shape) {
+    ui->statusbar->clearMessage();
     qDebug() << "Selected shape:" << shape;
 
     if (shape == "Cuboid") {
@@ -78,18 +81,11 @@ void MainWindow::onShapeSelected(const QString &shape) {
     else if (shape == "Bezier") {
         ShapeInputDialog dialog(shape, this);
         if (dialog.exec() == QDialog::Accepted) {
-            // int ip = values["Number of Interpolated Points"]
-            QList<QList<double>> controlPoints = dialog.getBezierControlPoints();
-            Bezier* bezier = new Bezier();  // use a pointer so it survives after the function
-        for (const QList<double> &pt : controlPoints) {
-            if (pt.size() == 3)
-                bezier->addControlPoint(pt[0], pt[1], pt[2]);
-        }
-        // bezier->setInterpolationPoints(dialog.getInterpolationPoints());
-        bezier->setInterpolationPoints(bezier->getInterpolationPoints());
-        bezier->setCurveVertices(bezier->calculateBezierCurve());
-        glWidget->setShapeVertices(bezier->getCurveVertices());
-        glWidget->setBezierShape(bezier);  // Store pointer in GLWidget
+            auto bezier = std::make_unique<Bezier>();
+            for (const auto& p : dialog.getBezierControlPoints())
+                bezier->addControlPoint(p[0], p[1], p[2]);
+            bezier->setInterpolationPoints(dialog.getInterpolationPoints());
+            glWidget->setBezierShape(std::move(bezier));
         }
     } 
     else if (shape == "Polygon") {
@@ -137,29 +133,12 @@ void MainWindow::onShapeSelected(const QString &shape) {
 void MainWindow::on_transformButton_clicked() {
     TransformDialog dialog(this);
     if (dialog.exec() == QDialog::Accepted) {
-        QMap<QString, double> values = dialog.getValues();
-        QStringList selected = dialog.getSelectedTransforms();
-
-        std::vector<std::vector<double>> verts = glWidget->getShapeVertices();
-
-        if (selected.contains("Translate")) {
-            PlotUtils::translate(verts, values["dx"], values["dy"], values["dz"]);
-        }
-
-        if (selected.contains("Rotate")) {
-            char axis = 'x';
-            int axisVal = static_cast<int>(values["axis"]);
-            if (axisVal == 1) axis = 'y';
-            else if (axisVal == 2) axis = 'z';
-            PlotUtils::rotate(verts, values["angle"], axis);
-        }
-
-        if (selected.contains("Scale")) {
-            PlotUtils::scale(verts, values["sx"], values["sy"], values["sz"]);
-        }
-
-        glWidget->setShapeVertices(verts);
-        glWidget->update();
+        const bool move = dialog.isTranslateChecked();
+        const bool turn = dialog.isRotateChecked();
+        const bool scale = dialog.isScaleChecked();
+        glWidget->transform(move ? dialog.dx() : 0, move ? dialog.dy() : 0, move ? dialog.dz() : 0,
+                            turn ? dialog.angle() : 0, dialog.axis(),
+                            scale ? dialog.sx() : 1, scale ? dialog.sy() : 1, scale ? dialog.sz() : 1);
     }
 }
 
@@ -173,18 +152,29 @@ void MainWindow::on_loadFileButton_clicked() {
 
         if (!vertices.empty()) {
             glWidget->setShapeData(vertices, faces);
+            ui->shapeComboBox->setCurrentIndex(0);
+            ui->statusbar->showMessage(tr("%1   |   %2 vertices   ·   %3 triangles")
+                .arg(QFileInfo(filePath).fileName()).arg(vertices.size()).arg(faces.size()));
         } else {
-            qDebug() << "Failed to load file or no geometry data.";
+            QMessageBox::warning(this, tr("Open File"), tr("No readable geometry in this file."));
         }
     }
 }
 
 void MainWindow::on_saveFileButton_clicked() {
-    QString filePath = QFileDialog::getSaveFileName(this, "Save File", "", "3D Files (*.obj *.stl)");
+    const QString filters = glWidget->faces().empty() ? "Wavefront OBJ (*.obj)"
+                                                      : "Wavefront OBJ (*.obj);;ASCII STL (*.stl)";
+    QString filter;
+    QString filePath = QFileDialog::getSaveFileName(this, "Save File", "", filters, &filter);
+    if (!filePath.isEmpty() && QFileInfo(filePath).suffix().isEmpty())
+        filePath += filter.contains("*.stl") ? ".stl" : ".obj";
     if (!filePath.isEmpty()) {
         FileConverter converter;
         std::vector<std::vector<double>> vertices = glWidget->getShapeVertices();  // Get current shape
-        converter.save(vertices, filePath.toStdString());
+        if (converter.save(vertices, filePath.toStdString(), glWidget->faces()))
+            ui->statusbar->showMessage(tr("Saved %1").arg(QFileInfo(filePath).fileName()));
+        else
+            QMessageBox::warning(this, tr("Save File"), tr("Could not save geometry in this format."));
     }
 }
 
@@ -198,21 +188,17 @@ void MainWindow::applyTransformations(const std::vector<std::vector<double>> &ve
 void MainWindow::on_openSketchWindowButton_clicked() {
     if (!sketchWindow) {
         sketchWindow = new SketchWindow(this);
-        // Optionally connect signals/slots if needed
+        connect(sketchWindow, &SketchWindow::extruded, this, [this](const auto& vertices, const auto& faces) {
+            glWidget->setShapeData(vertices, faces);
+            ui->shapeComboBox->setCurrentIndex(0);
+            ui->statusbar->showMessage(tr("Extruded sketch   |   %1 vertices   ·   %2 triangles")
+                .arg(vertices.size()).arg(faces.size()));
+            sketchWindow->hide();
+            raise();
+            activateWindow();
+        });
     }
     sketchWindow->show();
     sketchWindow->raise();
     sketchWindow->activateWindow();
-}
-
-void MainWindow::on_stlIntersection_triggered()
-{
-    if (sketchWindow) {
-        sketchWindow->onStlIntersection();
-    } else {
-        // Optionally, open the SketchWindow if not already open
-        on_openSketchWindowButton_clicked();
-        if (sketchWindow)
-            sketchWindow->onStlIntersection();
-    }
 }

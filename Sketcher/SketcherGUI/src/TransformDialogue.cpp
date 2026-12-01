@@ -35,6 +35,8 @@ TransformDialog::TransformDialog(QWidget *parent)
     sySpin = new QDoubleSpinBox(); sySpin->setRange(0.1, 100);
     szSpin = new QDoubleSpinBox(); szSpin->setRange(0.1, 100);
 
+    for (auto* spin : {sxSpin, sySpin, szSpin}) spin->setValue(1.0);
+
     QFormLayout *scaleLayout = new QFormLayout;
     scaleLayout->addRow("sx:", sxSpin);
     scaleLayout->addRow("sy:", sySpin);

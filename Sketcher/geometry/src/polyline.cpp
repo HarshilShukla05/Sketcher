@@ -61,7 +61,7 @@ void Polyline::plot(const string& filename) const {
 
 std::vector<std::vector<double>> Polyline::getEdgeLines() const {
     std::vector<std::vector<double>> lines;
-    for (size_t i = 0; i < points.size() - 1; ++i) {
+    for (size_t i = 0; i + 1 < points.size(); ++i) {
         lines.push_back(points[i]);
         lines.push_back(points[i + 1]);
     }

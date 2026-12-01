@@ -4,6 +4,9 @@
 
 #include "GLWidget.h"
 #include <QDebug>
+#include <algorithm>
+#include <cmath>
+#include "plot_utils.h"
 #include <GL/gl.h>
 #include <GL/glu.h>
 
@@ -13,7 +16,7 @@ GLWidget::GLWidget(QWidget *parent)
 
 void GLWidget::initializeGL() {
     initializeOpenGLFunctions();
-    glClearColor(0.0f, 0.0f, 0.0f, 1.0f); // black background
+    glClearColor(0.055f, 0.075f, 0.10f, 1.0f);
     glEnable(GL_DEPTH_TEST);
     qDebug() << "OpenGL initialized";
 }
@@ -21,14 +24,16 @@ void GLWidget::initializeGL() {
 void GLWidget::setShapeVertices(const std::vector<std::vector<double>> &verts) {
     vertices = verts;
     faceIndices.clear(); // Clear face indices for normal shapes
-    center = computeCenter(); // Compute center
+    bezierShape.reset();
+    fitView();
     update();
 }
 
 void GLWidget::setShapeData(const std::vector<std::vector<double>> &verts, const std::vector<std::array<int, 3>> &faces) {
     vertices = verts;
     faceIndices = faces;
-    center = computeCenter(); // Compute center
+    bezierShape.reset();
+    fitView();
     update();
 }
 
@@ -38,32 +43,40 @@ std::vector<std::vector<double>> GLWidget::getShapeVertices() const {
 
 void GLWidget::resizeGL(int w, int h) {
     glViewport(0, 0, w, h);
-
-    glMatrixMode(GL_PROJECTION);
-    glLoadIdentity();
-
-    float aspect = float(w) / float(h ? h : 1);
-    float fov = 60.0f;        // degrees
-    float nearPlane = 1.0f;
-    float farPlane = 1000.0f;
-
-    float top = tan(fov * M_PI / 360.0f) * nearPlane;
-    float right = top * aspect;
-
-    glFrustum(-right, right, -top, top, nearPlane, farPlane);
-
-    glMatrixMode(GL_MODELVIEW);
 }
 
-QVector3D GLWidget::computeCenter() const {
-    QVector3D center(0.0f, 0.0f, 0.0f);
-    if (vertices.empty()) return center;
-
+void GLWidget::fitView() {
+    if (vertices.empty()) return;
+    QVector3D low(vertices[0][0], vertices[0][1], vertices[0][2]), high = low;
     for (const auto& v : vertices) {
-        center += QVector3D(v[0], v[1], v[2]);
+        for (int i = 0; i < 3; ++i) {
+            low[i] = std::min(low[i], float(v[i]));
+            high[i] = std::max(high[i], float(v[i]));
+        }
     }
-    center /= vertices.size();
-    return center;
+    center = (low + high) * 0.5f;
+    sceneRadius = std::max(0.001f, (high - low).length() * 0.5f);
+    zoom = -2.35f * sceneRadius * std::max(1.f, float(height()) / std::max(1, width()));
+    rotationX = 18;
+    rotationY = -24;
+}
+
+void GLWidget::transform(double dx, double dy, double dz, double angle, char axis,
+                         double sx, double sy, double sz) {
+    auto apply = [&](auto& points) {
+        PlotUtils::translate(points, dx, dy, dz);
+        PlotUtils::rotate(points, angle, axis);
+        PlotUtils::scale(points, sx, sy, sz);
+    };
+    if (bezierShape) {
+        auto controls = bezierShape->getControlPoints();
+        apply(controls);
+        for (size_t i = 0; i < controls.size(); ++i) bezierShape->setControlPoint(i, controls[i]);
+        vertices = bezierShape->getEdgeLines();
+    } else {
+        apply(vertices);
+    }
+    update();
 }
 
 QVector3D GLWidget::worldToScreen(const std::vector<double>& worldPt) {
@@ -124,7 +137,7 @@ void GLWidget::mouseMoveEvent(QMouseEvent *event) {
 
         bezierShape->setControlPoint(selectedControlPointIndex, pt);
         bezierShape->setCurveVertices(bezierShape->calculateBezierCurve());
-        setShapeVertices(bezierShape->getCurveVertices());
+        vertices = bezierShape->getEdgeLines();
         update();
     } 
     
@@ -146,18 +159,24 @@ void GLWidget::mouseReleaseEvent(QMouseEvent *event) {
 }
 
 void GLWidget::wheelEvent(QWheelEvent *event) {
-    zoom += event->angleDelta().y() / 120.0f; // Adjust zoom level
+    zoom = std::clamp(float(zoom * std::pow(0.88, event->angleDelta().y() / 120.0)),
+                      -100.f * sceneRadius, -0.05f * sceneRadius);
     update();
 }
 
-void GLWidget::setBezierShape(Bezier* bezier) {
-    bezierShape = bezier;
+void GLWidget::setBezierShape(std::unique_ptr<Bezier> bezier) {
+    setShapeVertices(bezier->getEdgeLines());
+    bezierShape = std::move(bezier);
 }
 
 
 // Paint GL
 void GLWidget::paintGL() {
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+    glMatrixMode(GL_PROJECTION);
+    glLoadIdentity();
+    gluPerspective(50.0, double(width()) / std::max(1, height()), sceneRadius * 0.01, sceneRadius * 150);
+    glMatrixMode(GL_MODELVIEW);
     glLoadIdentity();
 
     // Apply transformations (zoom, translation to center, rotation)
@@ -168,15 +187,34 @@ void GLWidget::paintGL() {
 
     if (!faceIndices.empty()) {
         // Render using face indices (for OBJ/STL files)
+        glPushMatrix();
+        glLoadIdentity();
+        const GLfloat light[] = {-0.4f, 0.8f, 1.f, 0.f};
+        glLightfv(GL_LIGHT0, GL_POSITION, light);
+        glPopMatrix();
+        glEnable(GL_LIGHTING);
+        glEnable(GL_LIGHT0);
+        glEnable(GL_COLOR_MATERIAL);
+        glLightModeli(GL_LIGHT_MODEL_TWO_SIDE, GL_TRUE);
+        glColor3f(0.53f, 0.78f, 0.86f);
         glBegin(GL_TRIANGLES);
         for (const auto& face : faceIndices) {
+            const auto point = [&](int idx) {
+                const auto& v = vertices[idx];
+                return QVector3D(v[0], v[1], v[2]);
+            };
+            const auto n = QVector3D::normal(point(face[1]) - point(face[0]), point(face[2]) - point(face[0]));
+            glNormal3f(n.x(), n.y(), n.z());
             for (int i = 0; i < 3; ++i) {
                 const auto& vertex = vertices[face[i]];
                 glVertex3d(vertex[0], vertex[1], vertex[2]);
             }
         }
         glEnd();
+        glDisable(GL_LIGHTING);
+        glDisable(GL_COLOR_MATERIAL);
     } else {
+        glColor3f(0.75f, 0.93f, 0.99f);
         // Render as lines or points (for shapes without triangles)
         glBegin(GL_LINES);
         for (size_t i = 0; i + 1 < vertices.size(); i += 2) {

@@ -2,6 +2,8 @@
 #define SKETCHWINDOW_H
 
 #include <QMainWindow>
+#include <array>
+#include <vector>
 
 class SketchGLWidget;
 
@@ -11,6 +13,10 @@ class SketchWindow : public QMainWindow {
 public:
     explicit SketchWindow(QWidget* parent = nullptr);
     void onStlIntersection(); // Move this line here from private section
+
+signals:
+    void extruded(const std::vector<std::vector<double>>& vertices,
+                  const std::vector<std::array<int,3>>& faces);
 
 private slots:
     void onFinishShape();

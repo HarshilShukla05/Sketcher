@@ -6,10 +6,8 @@
 #include <QLabel>
 #include <QDebug>
 
-int interpolationPoints = 100; // Default value
-
-int getInterpolationPoints() {
-    return interpolationPoints;
+int ShapeInputDialog::getInterpolationPoints() const {
+    return interpolationPointSpinBox->value();
 }
 
 ShapeInputDialog::ShapeInputDialog(const QString &shapeType, QWidget *parent)
@@ -38,39 +36,13 @@ ShapeInputDialog::ShapeInputDialog(const QString &shapeType, QWidget *parent)
         interpolationPointSpinBox->setValue(100); // default value
         formLayout->addRow(interpLabel, interpolationPointSpinBox);
 
-        connect(interpolationPointSpinBox, QOverload<int>::of(&QSpinBox::valueChanged), this, [=](int value) {
-            interpolationPoints = value;  // Update the global interpolationPoints variable
-        });
-
         QLabel *label = new QLabel("Number of Control Points:");
         controlPointCountSpinBox = new QSpinBox(this);
         controlPointCountSpinBox->setMinimum(2);
         controlPointCountSpinBox->setMaximum(20);
         formLayout->addRow(label, controlPointCountSpinBox);
 
-        // Dynamically generate inputs on value change
-        connect(controlPointCountSpinBox, QOverload<int>::of(&QSpinBox::valueChanged), this, [=](int count) {
-            // Remove previous fields
-            for (auto row : bezierControlFields) {
-                for (auto field : row) {
-                    formLayout->removeWidget(field);
-                    delete field;
-                }
-            }
-            bezierControlFields.clear();
 
-            // Add new fields
-            for (int i = 0; i < count; ++i) {
-                QVector<QLineEdit*> row;
-                for (const QString &axis : {"X", "Y", "Z"}) {
-                    QLineEdit *coordInput = new QLineEdit(this);
-                    coordInput->setValidator(new QDoubleValidator(-1000, 1000, 3, coordInput));
-                    formLayout->addRow(QString("P%1 %2:").arg(i).arg(axis), coordInput);
-                    row.append(coordInput);
-                }
-                bezierControlFields.append(row);
-            }
-        });
     }
     else if (shapeType == "Polygon") {
         parameters = {"Number of Sides", "Radius"};
@@ -79,49 +51,61 @@ ShapeInputDialog::ShapeInputDialog(const QString &shapeType, QWidget *parent)
         parameters = {"X1", "Y1", "Z1", "X2", "Y2", "Z2"};
     }
     else if (shapeType == "Polyline") {
-        parameters = {"Number of Points"};
+
         numberOfSidesSpinBox = new QSpinBox(this);
         numberOfSidesSpinBox->setMinimum(2);
         numberOfSidesSpinBox->setMaximum(20);
         formLayout->addRow("Number of Points:", numberOfSidesSpinBox);
 
-        connect(numberOfSidesSpinBox, QOverload<int>::of(&QSpinBox::valueChanged), this, [=](int count) {
-            // Remove previous fields
-            for (auto row : bezierControlFields) {
-                for (auto field : row) {
-                    formLayout->removeWidget(field);
-                    delete field;
-                }
-            }
-            bezierControlFields.clear();
 
-            // Add new fields
-            for (int i = 0; i < count; ++i) {
-                QVector<QLineEdit*> row;
-                for (const QString &axis : {"X", "Y", "Z"}) {
-                    QLineEdit *coordInput = new QLineEdit(this);
-                    coordInput->setValidator(new QDoubleValidator(-1000, 1000, 3, coordInput));
-                    formLayout->addRow(QString("P%1 %2:").arg(i).arg(axis), coordInput);
-                    row.append(coordInput);
-                }
-                bezierControlFields.append(row);
-            }
-        });
     }
     else if (shapeType == "Triangle") {
         parameters = {"X1", "Y1", "Z1", "X2", "Y2", "Z2", "X3", "Y3", "Z3"};
     }
 
+    QSpinBox* countBox = controlPointCountSpinBox ? controlPointCountSpinBox : numberOfSidesSpinBox;
+    if (countBox) {
+        auto buildRows = [=](int count) {
+            while (bezierControlFields.size() > count) {
+                for (auto* field : bezierControlFields.takeLast()) formLayout->removeRow(field);
+            }
+            while (bezierControlFields.size() < count) {
+                QVector<QLineEdit*> row;
+                for (const QString& axis : {"X", "Y", "Z"}) {
+                    auto* field = new QLineEdit("0", this);
+                    field->setValidator(new QDoubleValidator(-1000, 1000, 3, field));
+                    formLayout->addRow(QString("P%1 %2:").arg(bezierControlFields.size()).arg(axis), field);
+                    row.append(field);
+                }
+                bezierControlFields.append(row);
+            }
+        };
+        buildRows(countBox->value());
+        connect(countBox, &QSpinBox::valueChanged, this, buildRows);
+    }
+
     // For non-Bezier shapes
     for (const QString &param : parameters) {
         QLineEdit *lineEdit = new QLineEdit(this);
-        lineEdit->setValidator(new QDoubleValidator(0, 1000, 3, lineEdit));
+        if (param == "Segments" || param == "Resolution" || param == "Number of Sides") {
+            lineEdit->setValidator(new QIntValidator(3, 256, lineEdit));
+            lineEdit->setText(param == "Number of Sides" ? "6" : "24");
+        } else {
+            bool coordinate = shapeType == "3DLine";
+            lineEdit->setValidator(new QDoubleValidator(coordinate ? -1000 : 0.001, 1000, 3, lineEdit));
+            lineEdit->setText(coordinate && param.endsWith('1') ? "0" : "1");
+        }
         formLayout->addRow(param + ":", lineEdit);
         inputFields[param] = lineEdit;
     }
 
     QDialogButtonBox *buttonBox = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, this);
-    connect(buttonBox, &QDialogButtonBox::accepted, this, &QDialog::accept);
+    connect(buttonBox, &QDialogButtonBox::accepted, this, [this]() {
+        for (auto* field : findChildren<QLineEdit*>()) {
+            if (!field->hasAcceptableInput()) { field->setFocus(); field->selectAll(); return; }
+        }
+        accept();
+    });
     connect(buttonBox, &QDialogButtonBox::rejected, this, &QDialog::reject);
 
     QVBoxLayout *mainLayout = new QVBoxLayout(this);

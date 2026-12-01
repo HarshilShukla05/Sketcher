@@ -8,6 +8,7 @@
 #include <QInputDialog>
 #include <QFileDialog>
 #include <QMessageBox>
+#include <QStatusBar>
 #include "FileConverter.h"
 #include "TriangleIntersection.h"
 
@@ -15,6 +16,7 @@ SketchWindow::SketchWindow(QWidget* parent)
     : QMainWindow(parent) { // Corrected base class
     sketchGLWidget = new SketchGLWidget(this); // Corrected variable name
 
+    QPushButton* newBtn = new QPushButton("New Sketch");
     QPushButton* finishShapeBtn = new QPushButton("Finish Shape");
     QPushButton* unionBtn = new QPushButton("Union");
     QPushButton* intersectBtn = new QPushButton("Intersection");
@@ -29,12 +31,25 @@ SketchWindow::SketchWindow(QWidget* parent)
     connect(unionBtn, &QPushButton::clicked, this, &SketchWindow::onUnion);
     connect(intersectBtn, &QPushButton::clicked, this, &SketchWindow::onIntersection);
     connect(subtractBtn, &QPushButton::clicked, this, &SketchWindow::onSubtraction);
-    connect(clearResultBtn, &QPushButton::clicked, sketchGLWidget, &SketchGLWidget::clearResult);
+    connect(clearResultBtn, &QPushButton::clicked, this, [this]() {
+        sketchGLWidget->clearResult();
+        statusBar()->showMessage(tr("Result cleared"));
+    });
     connect(extrudeBtn, &QPushButton::clicked, this, [this]() {
+        auto outline = sketchGLWidget->getSelectedPolygon();
+        if (outline.size() < 3) {
+            statusBar()->showMessage(tr("Select a single filled contour to extrude."));
+            return;
+        }
         bool ok;
         float depth = QInputDialog::getDouble(this, "Extrusion Depth", "Enter depth:", 10.0, 0.1, 1000.0, 1, &ok);
         if (ok) {
-            sketchGLWidget->extrudeSelectedRegion(depth);
+            auto [vertices, faces] = ExtrudeUtils::extrudePolygon(outline, depth);
+            if (faces.empty()) {
+                statusBar()->showMessage(tr("The outline could not be triangulated."));
+                return;
+            }
+            emit extruded(vertices, faces);
         }
     });
     connect(bezierBtn, &QPushButton::clicked, sketchGLWidget, &SketchGLWidget::toggleBezierMode);
@@ -42,6 +57,7 @@ SketchWindow::SketchWindow(QWidget* parent)
     connect(stlIntersectBtn, &QPushButton::clicked, this, &SketchWindow::onStlIntersection);
 
     QHBoxLayout* buttons = new QHBoxLayout;
+    buttons->addWidget(newBtn);
     buttons->addWidget(finishShapeBtn);
     buttons->addWidget(unionBtn);
     buttons->addWidget(intersectBtn);
@@ -60,19 +76,35 @@ SketchWindow::SketchWindow(QWidget* parent)
     centralWidget->setLayout(layout);
     setCentralWidget(centralWidget);
 
-    setWindowTitle("2D Sketch Editor");
+    bezierBtn->setCheckable(true);
+    connect(newBtn, &QPushButton::clicked, this, [this, bezierBtn]() {
+        if (QMessageBox::question(this, tr("New Sketch"), tr("Clear the current sketch and start again?")) != QMessageBox::Yes) return;
+        sketchGLWidget->resetSketch();
+        bezierBtn->setChecked(false);
+        statusBar()->showMessage(tr("Click to place corners, then Finish Shape."));
+    });
+    statusBar()->showMessage(tr("Click to place corners, then Finish Shape. Draw two outlines for a Boolean operation."));
+    setWindowTitle("Sketcher — 2D Sketch Editor");
     resize(800, 600);
 }
 
-void SketchWindow::onFinishShape() { sketchGLWidget->finishCurrentShape(); }
-void SketchWindow::onUnion() { sketchGLWidget->applyUnion(); }
+void SketchWindow::onFinishShape() {
+    sketchGLWidget->finishCurrentShape();
+    statusBar()->showMessage(tr("%1 closed outlines").arg(sketchGLWidget->getPolygons().size()));
+}
+void SketchWindow::onUnion() {
+    sketchGLWidget->applyUnion();
+    statusBar()->showMessage(tr("Union   |   Contours  %1").arg(sketchGLWidget->contourCount()));
+}
 // void SketchWindow::onIntersection() { sketchGLWidget->applyIntersection(); }
 
 void SketchWindow::onIntersection() {
     if (sketchGLWidget->isBezierModeActive()) {
         sketchGLWidget->findBezierIntersections();
+        statusBar()->showMessage(tr("Bézier intersections   |   Hover over a crossing to inspect it."));
     } else {
         sketchGLWidget->applyIntersection();
+        statusBar()->showMessage(tr("Intersection   |   Contours  %1").arg(sketchGLWidget->contourCount()));
     }
 }
 
@@ -87,6 +119,7 @@ void SketchWindow::onSubtraction() {
         } else if (choice == "B - A") {
             sketchGLWidget->applySubtraction(false); // B - A
         }
+        statusBar()->showMessage(tr("Subtraction %1   |   Contours  %2").arg(choice).arg(sketchGLWidget->contourCount()));
     }
 }
 
@@ -97,25 +130,9 @@ void SketchWindow::onTriangleIntersection() {
         return;
     }
 
-    Triangle t1{ QVector3D(polys[0][0]), QVector3D(polys[0][1]), QVector3D(polys[0][2]) };
-    Triangle t2{ QVector3D(polys[1][0]), QVector3D(polys[1][1]), QVector3D(polys[1][2]) };
-
-    std::vector<QVector3D> intersects;
-    if (triangleIntersectsTriangle(t1, t2, intersects)) {
-        qDebug() << "Intersection points:";
-        for (const auto& pt : intersects) {
-            qDebug() << pt;
-        }
-
-        // Optional: visualize intersections
-        std::vector<QPointF> proj;
-        for (const auto& p : intersects)
-            proj.push_back(QPointF(p.x(), p.y()));
-
-        sketchGLWidget->setResultRegion(proj); // New method to draw intersection
-    } else {
-        qDebug() << "No intersection.";
-    }
+    // Both editor triangles lie on the sketch plane.
+    sketchGLWidget->applyIntersection();
+    statusBar()->showMessage(tr("Triangle–triangle intersection   |   Contours  %1").arg(sketchGLWidget->contourCount()));
 }
 
 void SketchWindow::onStlIntersection() {
@@ -138,24 +155,25 @@ void SketchWindow::loadStlFilesAndIntersect() {
     if (meshA.first.empty() || meshA.second.empty()) {
         QMessageBox::warning(this, "Error", "Failed to load first STL file or it contains no faces.");
         sketchGLWidget->setStlMeshes({}, {}, {}, {});
-        sketchGLWidget->setIntersectingTriangles({});
+        sketchGLWidget->setIntersectionSegments({});
         sketchGLWidget->update();
         return;
     }
     if (meshB.first.empty() || meshB.second.empty()) {
         QMessageBox::warning(this, "Error", "Failed to load second STL file or it contains no faces.");
         sketchGLWidget->setStlMeshes({}, {}, {}, {});
-        sketchGLWidget->setIntersectingTriangles({});
+        sketchGLWidget->setIntersectionSegments({});
         sketchGLWidget->update();
         return;
     }
 
     // Warn if mesh is large
     if (meshA.second.size() * meshB.second.size() > 500000) {
-        QMessageBox::information(this, "Warning", "Intersection of large STL files may freeze the UI. Please use smaller files for demo.");
+        if (QMessageBox::question(this, tr("Large mesh pair"), tr("Testing these triangle pairs can take a long time. Continue?"),
+                                  QMessageBox::Yes | QMessageBox::No, QMessageBox::No) != QMessageBox::Yes) return;
     }
 
-    std::vector<std::vector<double>> intersectionTriangles;
+    std::vector<std::vector<double>> intersectionSegments;
     for (const auto& fa : meshA.second) {
         if (fa[0] >= meshA.first.size() || fa[1] >= meshA.first.size() || fa[2] >= meshA.first.size())
             continue;
@@ -172,24 +190,19 @@ void SketchWindow::loadStlFilesAndIntersect() {
             triB.v2 = QVector3D(meshB.first[fb[2]][0], meshB.first[fb[2]][1], meshB.first[fb[2]][2]);
             std::vector<QVector3D> intersections;
             if (triangleIntersectsTriangle(triA, triB, intersections) && !intersections.empty()) {
-                for (size_t i = 0; i + 2 < intersections.size(); i += 3) {
-                    std::vector<double> triPts;
-                    for (int j = 0; j < 3; ++j) {
-                        triPts.push_back(intersections[i+j].x());
-                        triPts.push_back(intersections[i+j].y());
-                        triPts.push_back(intersections[i+j].z());
-                    }
-                    intersectionTriangles.push_back(triPts);
-                }
+                const auto& a = intersections.front();
+                const auto& b = intersections.back();
+                intersectionSegments.push_back({a.x(), a.y(), a.z(), b.x(), b.y(), b.z()});
             }
         }
     }
 
     sketchGLWidget->setStlMeshes(meshA.first, meshA.second, meshB.first, meshB.second);
-    sketchGLWidget->setIntersectingTriangles(intersectionTriangles);
+    sketchGLWidget->setIntersectionSegments(intersectionSegments);
     sketchGLWidget->update();
 
-    if (intersectionTriangles.empty()) {
+    statusBar()->showMessage(tr("STL intersection   |   Intersecting triangle pairs  %1").arg(intersectionSegments.size()));
+    if (intersectionSegments.empty()) {
         QMessageBox::information(this, "STL Intersection", "No intersections found between the selected STL files.");
     }
 }

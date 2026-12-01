@@ -6,16 +6,16 @@
 
 class PolygonBoolean {
 public:
-    using GHVertex = QPointF;
+    using Regions = std::vector<std::vector<QPointF>>;
 
     // Method to compute the intersection of two polygons
-    static std::vector<QPointF> intersect(const std::vector<QPointF>& poly1, const std::vector<QPointF>& poly2);
+    static Regions intersect(const std::vector<QPointF>& poly1, const std::vector<QPointF>& poly2);
 
     // Method to compute the union of two polygons
-    static std::vector<QPointF> unionPolygons(const std::vector<QPointF>& poly1, const std::vector<QPointF>& poly2);
+    static Regions unionPolygons(const std::vector<QPointF>& poly1, const std::vector<QPointF>& poly2);
 
     // Method to compute the subtraction of two polygons
-    static std::vector<QPointF> subtractPolygons(const std::vector<QPointF>& poly1, const std::vector<QPointF>& poly2);
+    static Regions subtractPolygons(const std::vector<QPointF>& poly1, const std::vector<QPointF>& poly2);
 
    
 };

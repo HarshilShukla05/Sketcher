@@ -4,7 +4,8 @@
 #include <QOpenGLFunctions>
 #include <QMouseEvent>
 #include <QWheelEvent>
-#include <Bezier.h>
+#include "bezier.h"
+#include <memory>
 
 class GLWidget : public QOpenGLWidget, protected QOpenGLFunctions {
     Q_OBJECT
@@ -19,13 +20,14 @@ private:
     float zoom = -5.0f;       // Zoom level
     QVector3D center;         // Center of the shape
 
-    QVector3D computeCenter() const; // New method to compute center
+    float sceneRadius = 1;
+    void fitView(); // New method to compute center
 
     // For Bezier dragging
     QVector3D worldToScreen(const std::vector<double>& worldPt);
 
     int selectedControlPointIndex = -1;
-    Bezier* bezierShape = nullptr; // Current bezier shape
+    std::unique_ptr<Bezier> bezierShape; // Current bezier shape
     QPoint lastMousePos;
 
 
@@ -35,7 +37,10 @@ public:
     std::vector<std::vector<double>> getShapeVertices() const;
     void setShapeData(const std::vector<std::vector<double>> &verts, 
                       const std::vector<std::array<int, 3>> &faces); // New method
-    void setBezierShape(Bezier* bezier);
+    void setBezierShape(std::unique_ptr<Bezier> bezier);
+    const auto& faces() const { return faceIndices; }
+    void transform(double dx, double dy, double dz, double angle, char axis,
+                   double sx, double sy, double sz);
 
 
 protected:

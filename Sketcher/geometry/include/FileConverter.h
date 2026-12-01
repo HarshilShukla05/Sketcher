@@ -12,13 +12,14 @@ public:
     void convertStlToDat(const std::string& stlFilename, const std::string& datFilename);
     std::pair<std::vector<std::vector<double>>, std::vector<std::array<int, 3>>> 
     load(const std::string& filePath); // Updated declaration
-    void save(const std::vector<std::vector<double>>& vertices, const std::string& filePath);
+    bool save(const std::vector<std::vector<double>>& vertices, const std::string& filePath,
+              const std::vector<std::array<int, 3>>& faces = {});
 
 private:
     std::pair<std::vector<std::array<double, 3>>, std::vector<std::array<int, 3>>> 
     readObj(const std::string& filename);
 
-    void writeStl(const std::vector<std::array<double, 3>>& vertices, 
+    bool writeStl(const std::vector<std::array<double, 3>>& vertices,
                   const std::vector<std::array<int, 3>>& faces, 
                   const std::string& filename);
 
